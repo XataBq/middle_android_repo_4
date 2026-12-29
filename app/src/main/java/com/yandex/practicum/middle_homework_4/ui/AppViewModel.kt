@@ -1,13 +1,14 @@
 package com.yandex.practicum.middle_homework_4.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.ExperimentalPagingApi
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
+import androidx.paging.cachedIn
 import androidx.paging.compose.LazyPagingItems
-import androidx.paging.compose.collectAsLazyPagingItems
 import com.yandex.practicum.middle_homework_4.data.NewsRemoteMediator
 import com.yandex.practicum.middle_homework_4.data.setting_repository.SettingContainer
 import com.yandex.practicum.middle_homework_4.data.database.NewsDatabase
@@ -17,6 +18,7 @@ import com.yandex.practicum.middle_homework_4.ui.contract.NewsService
 import com.yandex.practicum.middle_homework_4.ui.contract.WorkManagerService
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 class AppViewModel(
     private val newsService: NewsService,
@@ -27,10 +29,16 @@ class AppViewModel(
     private var pagingItems: LazyPagingItems<News>? = null
 
     @OptIn(ExperimentalPagingApi::class)
-    fun getNews(): Flow<PagingData<News>> =
-    // Допишите реализацию метода, используя класс Pager()
-    // Для реализации фабрики используйте newsDatabase
-    // Реализуйте NewsRemoteMediator() используя newsService и newsDatabase
+    private val news = Pager(
+        config = PagingConfig(
+            pageSize = PAGE_SIZE,
+            prefetchDistance = PREFETCH_DISTANCE
+        ),
+        remoteMediator = NewsRemoteMediator(newsService, newsDatabase),
+        pagingSourceFactory = { newsDatabase.getNewsDao().getNews() }
+    ).flow.cachedIn(viewModelScope)
+
+    fun getNews(): Flow<PagingData<News>> = news
 
     fun attachPagingItems(paging: LazyPagingItems<News>?) {
         pagingItems = paging
@@ -54,7 +62,12 @@ class AppViewModel(
 
     fun saveSetting(periodic: Long, delayed: Long) {
         viewModelScope.launch {
-            dataStoreService.saveSetting(periodic = periodic, delayed = delayed)
+            try {
+                dataStoreService.saveSetting(periodic = periodic, delayed = delayed)
+            }
+            catch (error: IOException) {
+                Log.e("SettingsRepository", "Не удалось прочитать настройки", error)
+            }
         }
     }
 

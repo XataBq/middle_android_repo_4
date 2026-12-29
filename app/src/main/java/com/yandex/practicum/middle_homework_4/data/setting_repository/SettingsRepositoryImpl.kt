@@ -1,12 +1,10 @@
 package com.yandex.practicum.middle_homework_4.data.setting_repository
 
-import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.yandex.practicum.middle_homework_4.ui.contract.SettingsRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -14,8 +12,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 class SettingsRepositoryImpl(
     private val dataStore: DataStore<Preferences>,
@@ -26,6 +28,8 @@ class SettingsRepositoryImpl(
     private val _state = MutableStateFlow(SettingContainer.initial)
     override val state = _state.asStateFlow()
 
+    private val settingsMutex = Mutex()
+
     init {
         CoroutineScope(Job() + dispatcher).launch {
             readSetting()
@@ -34,20 +38,33 @@ class SettingsRepositoryImpl(
 
     override suspend fun saveSetting(periodic: Long, delayed: Long) {
         withContext(dispatcher) {
-            // Реализуйте функционал записи в dataStore
-            // Для periodic ключ - REFRESH_PERIOD_KEY
-            // Для delayed ключ - FIRST_LAUNCH_DELAY_KEY
-            // После записи данных обновите _state
+            settingsMutex.withLock {
+                dataStore.edit { preferences ->
+                    preferences[REFRESH_PERIOD_KEY] = periodic
+                    preferences[FIRST_LAUNCH_DELAY_KEY] = delayed
+                }
+                _state.value = SettingContainer(periodic = periodic, delayed = delayed)
+            }
         }
     }
 
-
     override suspend fun readSetting() {
-        withContext(dispatcher){
-            // Реализуйте функционал чтения данных  из dataStore.
-            // Для periodic ключ - REFRESH_PERIOD_KEY, значение по умолчанию SettingContainer.DEFAULT_REFRESH_PERIOD
-            // Для delayed ключ - FIRST_LAUNCH_DELAY_KEY, значение по умолчанию SettingContainer.FIST_LAUNCH_DELAY
-            // После чтения данных обновите _state
+        withContext(dispatcher) {
+            settingsMutex.withLock {
+                val preferences = try {
+                    dataStore.data.first()
+                }
+                catch (error: IOException) {
+                    Log.e("SettingsRepository", "Не удалось прочитать настройки", error)
+                    return@withLock
+                }
+                _state.value = SettingContainer(
+                    periodic = preferences[REFRESH_PERIOD_KEY]
+                        ?: SettingContainer.DEFAULT_REFRESH_PERIOD,
+                    delayed = preferences[FIRST_LAUNCH_DELAY_KEY]
+                        ?: SettingContainer.FIST_LAUNCH_DELAY
+                )
+            }
         }
     }
 }
